@@ -52,6 +52,10 @@ import "./repositories/releases/releaseUpsertModal";
 import "./repositories/releases/latestReleaseLabel";
 import "./repositories/repositoriesManageModal";
 import "./workflows/workflowNodeModal";
+import "./workflows/workflowSecretsModal";
+import "./reviews/pageReviews";
+import "./reviews/pageReviewView";
+import "./reviews/reviewCreateModal";
 import { appFooter } from "./base/appFooter";
 import { initRouter } from "./router";
 

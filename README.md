@@ -19,11 +19,11 @@ DoodleBook is a self-hosted Git web server, discussions board, unified project m
 2. Build the UI and run the server:
    ```sh
    cd ui && npm install && npm run build && cd ..
-   go run ./base serve
+   go run ./apps/server/cmd/doodlebook serve
    ```
 3. Open `http://127.0.0.1:8090` and create the first superuser from the installer page. A maintainer account is created automatically with the same credentials.
 
-For a production build you can also use `CGO_ENABLED=0 go build ./base` and deploy the resulting single binary together with its `pb_data` directory.
+For a production build you can also use `CGO_ENABLED=0 go build ./apps/server/cmd/doodlebook` and deploy the resulting single binary together with its `pb_data` directory.
 
 ## Configuration
 
@@ -61,6 +61,16 @@ func main() {
 ```
 
 JavaScript `pb_hooks/*.pb.js` files next to the executable are supported as in stock PocketBase.
+
+## Docker
+
+Build and run with Docker Compose:
+
+```sh
+docker compose up --build
+```
+
+This exposes HTTP on port `8090` and Git SSH on port `8022`. PocketBase data is stored in the named volume `pb_data`.
 
 ## License
 

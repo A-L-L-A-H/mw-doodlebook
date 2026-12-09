@@ -9,6 +9,8 @@ import { pageWorkflowEditor } from "@/workflows/pageWorkflowEditor";
 import { pageRepositoryFiles } from "@/repositories/pageRepositoryFiles";
 import { pageReleases } from "@/repositories/releases/pageReleases";
 import { pageCommits } from "@/repositories/commits/pageCommits";
+import { pageReviews } from "@/reviews/pageReviews";
+import { pageReviewView } from "@/reviews/pageReviewView";
 
 window.app = window.app || {};
 window.app.routes = window.app.routes || {};
@@ -188,4 +190,12 @@ app.routes.project("/{repoName}/releases", (route) => {
 
 app.routes.project("/{repoName}/releases/{tag}", (route) => {
     return pageReleases(route);
+});
+
+app.routes.project("/reviews", (route) => {
+    return pageReviews(route);
+});
+
+app.routes.project("/reviews/{reviewId}", (route) => {
+    return pageReviewView(route);
 });

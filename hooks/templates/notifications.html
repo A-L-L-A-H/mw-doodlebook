@@ -10,6 +10,56 @@
     <div class="accordions">
         {{ $shown:=0 }}
 
+        {{ range $index, $notification := (index .Notifications "taskNotifications") }}
+            {{ $task := $notification.ExpandedOne "task" }}
+            {{ $project := $task.ExpandedOne "project" }}
+            {{ $numberId := (partialId $task.Id) }}
+            {{ $taskURL := (printf `%s/%s/tasks/%s` $appURL ($project.Get "name") $numberId ) }}
+            {{ $reason := $notification.Get "reason" }}
+            {{ $reasonText := "task" }}
+            {{ if eq $reason "assigned" }} {{ $reasonText = "assigned to you" }} {{ else if eq $reason "mentioned" }} {{ $reasonText = "mentioned you" }} {{ else if eq $reason "commented" }} {{ $reasonText = "commented on" }} {{ end }}
+
+            {{ if (ge $shown $.MaxShow) }}
+                {{ break }}
+            {{ else }}
+                {{ $shown = (add $shown 1) }}
+                <div class="accordion">
+                    <input type="checkbox" class="accordion-checkbox" id="tn-{{ $notification.Id }}" {{ if eq $total 1 }}checked{{ end }}>
+                    <div class="accordion-header">
+                        <table>
+                            <tr>
+                                <td class="summary">
+                                    <span class="profile">
+                                        {{ if $task.Expand "assignee" }}
+                                            {{ $assignee := $task.ExpandedOne "assignee" }}
+                                            {{ if $assignee.Get "avatar" }}
+                                                <img src="{{ $appURL }}/api/files/users/{{ $assignee.Id }}/{{ $assignee.Get `avatar` }}?thumb=100x100">
+                                            {{ end }}
+                                            <strong>{{ $assignee.Get "username" }}</strong>
+                                        {{ else }}
+                                            <strong>{{ $project.Get "title" }}</strong>
+                                        {{ end }}
+                                    </span>
+                                    {{ $reasonText }}
+                                    <a href="{{ $taskURL }}" target="_blank" rel="noopener noreferrer">
+                                        {{ $project.Get "title" }}#{{ $numberId }}: {{ $task.Get "title" }}
+                                    </a>
+                                </td>
+                                <td class="ctrls">
+                                    <label for="tn-{{ $notification.Id }}" class="ctrl toggle toggle-show">Show &darr;</label>
+                                    <label for="tn-{{ $notification.Id }}" class="ctrl toggle toggle-hide">Hide &uarr;</label>
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+                    <div class="accordion-content">
+                        <pre><code>{{ $task.Get "content" }}</code></pre>
+                        <p><em>For more details, please visit the <a href="{{ $taskURL }}" target="_blank" rel="noopener noreferrer">task page</a>.</em></p>
+                    </div>
+                </div>
+            {{ end }}
+        {{ end }}
+
         {{ range $index, $notification := (index .Notifications "releaseNotifications") }}
             {{ $release := $notification.ExpandedOne "release" }}
             {{ $channel := $release.ExpandedOne "channel" }}

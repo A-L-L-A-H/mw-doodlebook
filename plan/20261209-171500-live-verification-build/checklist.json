@@ -8,23 +8,23 @@
       "taskId": "T1.1",
       "step": "Build aset production frontend dengan bun run build",
       "file": "ui/vite.config.js",
-      "status": "pending",
+      "status": "completed",
       "verifyCommand": "cd ui && bun run build"
     },
     {
       "id": "C1.2",
       "taskId": "T1.1",
       "step": "Compile binary tunggal DoodleBook dengan CGO_ENABLED=0",
-      "file": "base/main.go",
-      "status": "pending",
-      "verifyCommand": "CGO_ENABLED=0 go build -o doodlebook.exe ./base"
+      "file": "apps/server/cmd/doodlebook/main.go",
+      "status": "completed",
+      "verifyCommand": "CGO_ENABLED=0 go build -o doodlebook.exe ./apps/server/cmd/doodlebook"
     },
     {
       "id": "C1.3",
       "taskId": "T1.2",
       "step": "Jalankan server pada direktori pb_data sementara dan uji seluruh alur UI & API di browser",
       "file": "doodlebook.go",
-      "status": "pending",
+      "status": "completed",
       "verifyCommand": "go test ./..."
     }
   ]

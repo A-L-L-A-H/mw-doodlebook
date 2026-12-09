@@ -57,12 +57,71 @@ export function pageWorkflowEditor(route) {
         connectionFrom: null,
         lastExecution: null,
         showLogs: false,
+        history: [],
+        future: [],
         get selectedNode() {
             return data.nodes.find((n) => n.id == data.selectedNodeId) || null;
         },
     });
 
     load();
+
+    function snapshotGraph() {
+        return {
+            nodes: JSON.parse(JSON.stringify(data.nodes.map(({ _runLog, ...rest }) => rest))),
+            edges: JSON.parse(JSON.stringify(data.edges)),
+        };
+    }
+
+    function commitHistory(before) {
+        data.history.push(before || snapshotGraph());
+        if (data.history.length > 50) data.history.shift();
+        data.future = [];
+    }
+
+    function pushHistory() {
+        commitHistory();
+    }
+
+    function undo() {
+        if (!data.history.length) return;
+        data.future.push(snapshotGraph());
+        const state = data.history.pop();
+        data.nodes = state.nodes;
+        data.edges = state.edges;
+        data.selectedNodeId = "";
+        data.connectionFrom = null;
+        app.toasts.info("Undo");
+    }
+
+    function redo() {
+        if (!data.future.length) return;
+        data.history.push(snapshotGraph());
+        const state = data.future.pop();
+        data.nodes = state.nodes;
+        data.edges = state.edges;
+        data.selectedNodeId = "";
+        data.connectionFrom = null;
+        app.toasts.info("Redo");
+    }
+
+    function onKeyDown(e) {
+        const tag = (e.target.tagName || "").toLowerCase();
+        if (tag == "input" || tag == "textarea" || tag == "select" || e.target.isContentEditable) return;
+
+        const key = (e.key || "").toLowerCase();
+        if ((e.ctrlKey || e.metaKey) && key == "z") {
+            e.preventDefault();
+            if (e.shiftKey) redo(); else undo();
+        } else if ((e.ctrlKey || e.metaKey) && key == "y") {
+            e.preventDefault();
+            redo();
+        } else if ((e.key == "Delete" || e.key == "Backspace") && data.selectedNodeId) {
+            e.preventDefault();
+            pushHistory();
+            removeSelectedNode();
+        }
+    }
 
     function applyExecutionOverlay(execution) {
         if (!execution?.nodeLogs) return;
@@ -185,6 +244,7 @@ export function pageWorkflowEditor(route) {
     }
 
     function addNode(type, x = 200, y = 150) {
+        pushHistory();
         const def = nodeDefinition(type);
         const node = {
             id: "n" + app.utils.randomString(8),
@@ -195,7 +255,18 @@ export function pageWorkflowEditor(route) {
         };
         data.nodes.push(node);
         data.selectedNodeId = node.id;
-        app.modals.openWorkflowNode(node, { workflow: data.workflow, onsave: () => syncTriggerMetadataFromNodes(data) });
+        openNodeConfig(node);
+    }
+
+    function openNodeConfig(node) {
+        const before = snapshotGraph();
+        app.modals.openWorkflowNode(node, {
+            workflow: data.workflow,
+            onsave: () => {
+                commitHistory(before);
+                syncTriggerMetadataFromNodes(data);
+            },
+        });
     }
 
     function removeSelectedNode() {
@@ -207,6 +278,7 @@ export function pageWorkflowEditor(route) {
     }
 
     function removeEdge(edgeId) {
+        pushHistory();
         data.edges = data.edges.filter((e) => e.id != edgeId);
         app.toasts.info("Connection removed");
     }
@@ -220,12 +292,19 @@ export function pageWorkflowEditor(route) {
         const startY = e.clientY;
         const origX = node.position.x || 0;
         const origY = node.position.y || 0;
+        let moved = false;
+        let beforeSnapshot = null;
 
         function onMove(ev) {
+            if (!moved) {
+                moved = true;
+                beforeSnapshot = snapshotGraph();
+            }
             node.position.x = Math.max(0, origX + (ev.clientX - startX) / data.zoom);
             node.position.y = Math.max(0, origY + (ev.clientY - startY) / data.zoom);
         }
         function onUp() {
+            if (moved && beforeSnapshot) commitHistory(beforeSnapshot);
             document.removeEventListener("mousemove", onMove);
             document.removeEventListener("mouseup", onUp);
         }
@@ -238,6 +317,7 @@ export function pageWorkflowEditor(route) {
             if (data.connectionFrom && data.connectionFrom.nodeId != node.id) {
                 const exists = data.edges.some((ed) => ed.source == data.connectionFrom.nodeId && ed.target == node.id && ed.sourcePort == data.connectionFrom.port);
                 if (!exists) {
+                    pushHistory();
                     data.edges.push({
                         id: "e" + app.utils.randomString(8),
                         source: data.connectionFrom.nodeId,
@@ -256,6 +336,8 @@ export function pageWorkflowEditor(route) {
     return t.div(
         {
             className: "app-body workflow-editor-page",
+            onmount: () => document.addEventListener("keydown", onKeyDown),
+            onunmount: () => document.removeEventListener("keydown", onKeyDown),
         },
         app.components.activeProjectHeader(),
         t.div(
@@ -285,6 +367,14 @@ export function pageWorkflowEditor(route) {
                     t.span({ textContent: "Active" }),
                 ),
                 t.div({ className: "flex-fill" }),
+                t.button(
+                    { type: "button", className: "btn circle sm secondary transparent", title: "Undo (Ctrl+Z)", disabled: () => !data.history.length, onclick: undo },
+                    t.i({ className: "ri-arrow-go-back-line", ariaHidden: true }),
+                ),
+                t.button(
+                    { type: "button", className: "btn circle sm secondary transparent", title: "Redo (Ctrl+Y)", disabled: () => !data.future.length, onclick: redo },
+                    t.i({ className: "ri-arrow-go-forward-line", ariaHidden: true }),
+                ),
                 t.button(
                     { type: "button", className: "btn sm secondary", title: "Export JSON", onclick: exportWorkflow },
                     t.i({ className: "ri-download-2-line", ariaHidden: true }),
@@ -397,7 +487,7 @@ export function pageWorkflowEditor(route) {
                                         onmousedown: (e) => startNodeDrag(e, node),
                                         ondblclick: (e) => {
                                             e.stopPropagation();
-                                            app.modals.openWorkflowNode(node, { workflow: data.workflow, onsave: () => syncTriggerMetadataFromNodes(data) });
+                                            openNodeConfig(node);
                                         },
                                     },
                                     t.div(
@@ -444,7 +534,7 @@ export function pageWorkflowEditor(route) {
                         t.div(
                             { className: "wf-inspector-actions" },
                             t.button(
-                                { type: "button", className: "btn sm secondary block", onclick: () => app.modals.openWorkflowNode(data.selectedNode, { workflow: data.workflow, onsave: () => syncTriggerMetadataFromNodes(data) }) },
+                                { type: "button", className: "btn sm secondary block", onclick: () => openNodeConfig(data.selectedNode) },
                                 t.i({ className: "ri-settings-3-line", ariaHidden: true }),
                                 t.span({ textContent: "Configure node" }),
                             ),

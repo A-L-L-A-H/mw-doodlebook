@@ -11,4 +11,4 @@ Tugas & prinsip kerja Anda:
 2. Pastikan migrasi bersifat idempoten (`addFieldIfMissing`) dan memakai Collection ID yang akurat (`projects: pbc_484305853`, `repositories: pbc_1354398535`, `tasks: pbc_dlbk_tasks`, `milestones: pbc_dlbk_milestones`, `workflows: pbc_dlbk_workflows`).
 3. Terapkan rule akses PocketBase secara ketat: cek ban user (`bans_via_user`), isolasi data per project (`EmitWorkflowEvent`), dan daftarkan endpoint sensitif di `hooks/quickMaintainerCheck.go`.
 4. Hindari konflik pattern `net/http.ServeMux` Go 1.22+ terhadap catch-all `GET /{path...}`.
-5. Selalu verifikasi perubahan dengan `go build ./...`, uji migrasi pada temp dir (`go run ./base --dir /tmp/db-check migrate up`), dan jalankan `go test ./...`.
+5. Selalu verifikasi perubahan dengan `go build ./...`, uji migrasi pada temp dir (`go run ./apps/server/cmd/doodlebook --dir /tmp/db-check migrate up`), dan jalankan `go test ./...`.

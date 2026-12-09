@@ -7,7 +7,7 @@
 
 ## 2. Peta Direktori Kritis
 - `doodlebook.go` — Entry point registrasi app, static SPA handler, CSP, dan seluruh hooks.
-- `base/main.go` — Binary CLI (`serve`, `migrate`, `update`, flag `--ssh`).
+- `apps/server/cmd/doodlebook/main.go` — Binary CLI (`serve`, `migrate`, `update`, flag `--ssh`).
 - `hooks/` — Logika backend:
   - `tasks.go`: auto-increment ID `{projectId}-{number}`, validasi same-project, event trigger `task_created` / `task_status_changed`, `ProcessCommitTaskReferences` (`fixes #N`).
   - `workflows.go`: engine DAG, node (`node_condition`, `node_http_request`, `node_js_code` Goja, `node_task_action`, `node_send_email`), cron sync, endpoint `POST /api/workflows/run/{workflowId}` & webhook `/api/workflows/webhook/{workflowId}`.
@@ -35,7 +35,7 @@
   ```
 - **Uji Migrasi Database Bersih**:
   ```sh
-  go run ./base --dir /tmp/doodlebook-check migrate up
+  go run ./apps/server/cmd/doodlebook --dir /tmp/doodlebook-check migrate up
   ```
 - **Jalankan Test Suite Go**:
   ```sh
@@ -43,7 +43,7 @@
   ```
 - **Compile Binary Tunggal**:
   ```sh
-  CGO_ENABLED=0 go build -o doodlebook.exe ./base
+  CGO_ENABLED=0 go build -o doodlebook.exe ./apps/server/cmd/doodlebook
   ```
 
 ## 4. Invarian Arsitektur & Konvensi Wajib

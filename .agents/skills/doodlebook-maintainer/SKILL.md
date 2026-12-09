@@ -22,6 +22,6 @@ Skill ini bersifat universal dan dapat dipakai oleh berbagai AI coding agent (Cl
 3. Kerjakan perubahan backend (`migrations/`, `hooks/`, `doodlebook.go`) dan frontend (`ui/src/`) sesuai pola pada `AGENTS.md`.
 4. Jalankan verifikasi:
    - `cd ui && bun run build`
-   - `go run ./base --dir /tmp/doodlebook-check migrate up` (lalu hapus folder temp)
+   - `go run ./apps/server/cmd/doodlebook --dir /tmp/doodlebook-check migrate up` (lalu hapus folder temp)
    - `go vet ./... && go test ./...`
 5. Setelah seluruh `acceptanceCriteria` terpenuhi, ubah `"status"` menjadi `"completed"` pada `checklist.json`, `task.json`, dan `./plan/index.json`.

@@ -349,6 +349,27 @@ function projectMenu() {
                     t.span({ className: "txt" }, "Workflows"),
                 );
             },
+            // reviews link
+            () => {
+                if (!app.store.hasMaintainerAuth) {
+                    return;
+                }
+
+                return t.a(
+                    {
+                        href: () => app.store.activeProjectReviewsURL,
+                        className: () => {
+                            const classes = ["dropdown-item", "header-btn"];
+                            if (app.utils.isActivePath(app.store.activeProjectReviewsURL, true)) {
+                                classes.push("active");
+                            }
+                            return classes.join(" ");
+                        },
+                    },
+                    t.i({ className: "ri-git-merge-line", ariaHidden: true }),
+                    t.span({ className: "txt" }, "Reviews"),
+                );
+            },
             // header links
             () => {
                 const result = [];

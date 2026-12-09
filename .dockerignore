@@ -1,0 +1,15 @@
+.git/
+.github/
+test_pb_data/
+pb_data/
+node_modules/
+ui/node_modules/
+ui/dist/
+.xkcode/
+.vscode/
+.idea/
+.DS_Store
+.builds/
+doodlebook
+doodlebook.exe
+*.exe

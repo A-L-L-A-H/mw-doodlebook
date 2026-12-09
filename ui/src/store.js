@@ -105,11 +105,13 @@ window.app.store = store({
     discussionNotifications: [],
     commentNotifications: [],
     releaseNotifications: [],
+    taskNotifications: [],
     get totalNotifications() {
         return (
             app.store.discussionNotifications.length
             + app.store.commentNotifications.length
             + app.store.releaseNotifications.length
+            + app.store.taskNotifications.length
         );
     },
     async loadNotifications() {
@@ -127,6 +129,7 @@ window.app.store = store({
                 discussionNotifications,
                 commentNotifications,
                 releaseNotifications,
+                taskNotifications,
             ] = await Promise.all([
                 app.pb.collection("discussionNotifications").getFullList({
                     requestKey: "loadNotifications:discussions",
@@ -143,11 +146,17 @@ window.app.store = store({
                     filter: filter,
                     expand: app.utils.defaultReleaseNotificationsExpand,
                 }),
+                app.pb.collection("taskNotifications").getFullList({
+                    requestKey: "loadNotifications:tasks",
+                    filter: filter,
+                    expand: "task.author,task.assignee,task.project,taskComment.author",
+                }),
             ]);
 
             app.store.discussionNotifications = discussionNotifications;
             app.store.commentNotifications = commentNotifications;
             app.store.releaseNotifications = releaseNotifications;
+            app.store.taskNotifications = taskNotifications;
 
             app.store.isLoadingNotifications = false;
         } catch (err) {
@@ -253,6 +262,12 @@ window.app.store = store({
             return "";
         }
         return `/${encodeURIComponent(app.store.activeProject.name)}/workflows`;
+    },
+    get activeProjectReviewsURL() {
+        if (!app.store.activeProject?.name) {
+            return "";
+        }
+        return `/${encodeURIComponent(app.store.activeProject.name)}/reviews`;
     },
 });
 
@@ -559,6 +574,11 @@ const readyWatcher = watch(() => app.store._ready, (ready) => {
         document.dispatchEvent(new CustomEvent("realtime:releaseNotifications", { detail: e }));
         updateStoreNotifications(app.store.releaseNotifications, e);
     }, { expand: app.utils.defaultReleaseNotificationsExpand });
+
+    app.pb.collection("taskNotifications").subscribe("*", (e) => {
+        document.dispatchEvent(new CustomEvent("realtime:taskNotifications", { detail: e }));
+        updateStoreNotifications(app.store.taskNotifications, e);
+    }, { expand: "task.author,task.assignee,task.project,taskComment.author" });
 });
 
 // (re)load notification on user sign in

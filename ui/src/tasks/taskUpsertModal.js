@@ -400,14 +400,28 @@ function taskUpsertModal(idOrTask, modalSettings) {
                     t.div(
                         { className: "field" },
                         t.label({ htmlFor: formId + ".commitRef" }, "Commit reference"),
-                        t.input({
-                            type: "text",
-                            id: formId + ".commitRef",
-                            disabled: () => !modalData.canEditAll,
-                            placeholder: "Optional commit hash (auto-populated by fixes #N)",
-                            value: () => modalData.task.commitRef || "",
-                            oninput: (e) => modalData.task.commitRef = e.target.value,
-                        }),
+                        t.div({ className: "flex gap-sm" },
+                            t.input({
+                                type: "text",
+                                id: formId + ".commitRef",
+                                disabled: () => !modalData.canEditAll,
+                                placeholder: "Optional commit hash (auto-populated by fixes #N)",
+                                value: () => modalData.task.commitRef || "",
+                                oninput: (e) => modalData.task.commitRef = e.target.value,
+                                style: { flex: 1 },
+                            }),
+                            () => modalData.task.commitRef && modalData.task.repository && t.button({
+                                type: "button",
+                                className: "btn sm secondary",
+                                title: "View commit diff",
+                                onclick: () => {
+                                    const repo = modalData.repositories.find(r => r.id == modalData.task.repository);
+                                    if (repo && app.store.activeProject) {
+                                        app.modals.openCommitDiff(app.store.activeProject, repo, { hash: modalData.task.commitRef });
+                                    }
+                                },
+                            }, t.i({ className: "ri-git-commit-line", ariaHidden: true })),
+                        ),
                     ),
                 ),
                 t.div(

@@ -43,7 +43,7 @@ export function projectsList(propsArg = {}) {
         try {
             const projects = await app.pb.collection("projects").getFullList({
                 sort: "@rowid",
-                expand: "projectStats_via_project," + app.utils.defaultProjectExpand,
+                expand: "projectStats_via_project,projectTaskStats_via_project," + app.utils.defaultProjectExpand,
                 requestKey: "loadProjects",
             });
 
@@ -260,19 +260,37 @@ export function projectsList(propsArg = {}) {
                         t.div(
                             { className: "meta" },
                             () => {
-                                const total = project.expand?.projectStats_via_project?.[0]?.totalRepositories << 0;
-                                if (total <= 0) {
-                                    return;
+                                const totalRepos = project.expand?.projectStats_via_project?.[0]?.totalRepositories << 0;
+                                const totalOpenTasks = project.expand?.projectTaskStats_via_project?.[0]?.totalOpenTasks << 0;
+                                const items = [];
+
+                                if (totalRepos > 0) {
+                                    items.push(
+                                        t.div(
+                                            { className: "meta-item meta-repositories" },
+                                            t.i({ className: "ri-git-repository-line", ariaHidden: true }),
+                                            t.span({
+                                                className: "txt",
+                                                textContent: `${totalRepos} public ${totalRepos == 1 ? " repository" : " repositories"}`,
+                                            }),
+                                        )
+                                    );
                                 }
 
-                                return t.div(
-                                    { className: "meta-item meta-repositories" },
-                                    t.i({ className: "ri-git-repository-line", ariaHidden: true }),
-                                    t.span({
-                                        className: "txt",
-                                        textContent: `${total} public ${total == 1 ? " repository" : " repositories"}`,
-                                    }),
-                                );
+                                if (totalOpenTasks > 0) {
+                                    items.push(
+                                        t.div(
+                                            { className: "meta-item meta-tasks" },
+                                            t.i({ className: "ri-task-line", ariaHidden: true }),
+                                            t.span({
+                                                className: "txt",
+                                                textContent: `${totalOpenTasks} open ${totalOpenTasks == 1 ? " task" : " tasks"}`,
+                                            }),
+                                        )
+                                    );
+                                }
+
+                                return items;
                             },
                         ),
                     ),

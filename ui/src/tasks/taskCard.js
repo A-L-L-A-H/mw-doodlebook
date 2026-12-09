@@ -50,7 +50,18 @@ export function taskCard(task, opts = {}) {
             ),
             t.span({ className: "task-number", textContent: "#" + app.utils.partialId(task.id, "-") }),
             () => task.commitRef && t.span(
-                { className: "task-commit-badge", title: "Linked commit: " + task.commitRef },
+                { 
+                    className: "task-commit-badge", 
+                    title: "Linked commit: " + task.commitRef,
+                    onclick: (e) => {
+                        e.stopPropagation();
+                        const repo = task.expand?.repository;
+                        if (repo && app.store.activeProject) {
+                            app.modals.openCommitDiff(app.store.activeProject, repo, { hash: task.commitRef });
+                        }
+                    },
+                    style: { cursor: "pointer" },
+                },
                 t.i({ className: "ri-git-commit-line", ariaHidden: true }),
                 t.span({ textContent: task.commitRef.substring(0, 7) }),
             ),

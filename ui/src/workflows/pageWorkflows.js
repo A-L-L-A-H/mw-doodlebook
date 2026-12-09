@@ -127,6 +127,19 @@ export function pageWorkflows(route) {
         }
     }
 
+    async function rerunExecution(execution) {
+        try {
+            const res = await app.pb.send("/api/workflows/rerun/" + encodeURIComponent(execution.id), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+            });
+            app.toasts.success("Re-run started: " + res.execution.status);
+            load();
+        } catch (err) {
+            if (!err?.isAbort) app.checkApiError(err);
+        }
+    }
+
     return t.div(
         { className: "app-body workflows-page" },
         app.components.activeProjectHeader(),
@@ -136,6 +149,11 @@ export function pageWorkflows(route) {
                 { className: "workflows-toolbar" },
                 t.h2({ className: "section-title" }, "Workflows"),
                 t.div({ className: "flex-fill" }),
+                t.button(
+                    { type: "button", className: "btn sm secondary", onclick: () => app.modals.openWorkflowSecrets() },
+                    t.i({ className: "ri-key-2-line", ariaHidden: true }),
+                    t.span({ textContent: "Secrets" }),
+                ),
                 t.button(
                     { type: "button", className: "btn sm secondary", onclick: importWorkflowFile },
                     t.i({ className: "ri-upload-2-line", ariaHidden: true }),
@@ -222,6 +240,15 @@ export function pageWorkflows(route) {
                             t.span({ textContent: ex.triggerEvent }),
                             t.span({ className: "txt-sm txt-hint", textContent: app.utils.sinceNow(ex.created) }),
                             t.span({ className: "txt-sm", textContent: ex.durationMs + " ms" }),
+                            t.button(
+                                {
+                                    type: "button",
+                                    className: "btn circle sm secondary transparent",
+                                    title: "Re-run with the original payload",
+                                    onclick: (e) => { e.stopPropagation(); rerunExecution(ex); },
+                                },
+                                t.i({ className: "ri-repeat-2-line", ariaHidden: true }),
+                            ),
                         )),
                         () => !data.executions.length && t.div({ className: "txt-hint" }, "No executions recorded."),
                     ),

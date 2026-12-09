@@ -12,12 +12,12 @@ import (
 // QuickMaintainerCheck prematurely short-circuit some expensive routes to minimize unnecesery access checks
 // (acts also as another level of protection in case users decide to modify the default rules)
 func QuickMaintainerCheck(app core.App) {
-		maintainersOnly := map[string][]string{
-			// method -> collection names
-			http.MethodPost:   {"releases", "milestones", "workflows"},
-			http.MethodPatch:  {"releases", "milestones", "workflows"},
-			http.MethodDelete: {"releases", "milestones", "workflows"},
-		}
+			maintainersOnly := map[string][]string{
+				// method -> collection names
+				http.MethodPost:   {"releases", "milestones", "workflows", "workflowSecrets"},
+				http.MethodPatch:  {"releases", "milestones", "workflows", "workflowSecrets"},
+				http.MethodDelete: {"releases", "milestones", "workflows", "workflowSecrets"},
+			}
 
 	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
 		Func: func(se *core.ServeEvent) error {

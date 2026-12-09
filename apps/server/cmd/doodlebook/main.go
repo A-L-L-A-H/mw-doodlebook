@@ -48,7 +48,7 @@ func main() {
 
 	var migrationsDir string
 	if osutils.IsProbablyGoRun() {
-		migrationsDir = filepath.Join(app.DataDir(), "../../migrations")
+		migrationsDir = filepath.Join(app.DataDir(), "../../../../migrations")
 	}
 	app.RootCmd.PersistentFlags().StringVar(
 		&migrationsDir,

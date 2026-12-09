@@ -95,6 +95,7 @@ func bindAppHooks(app core.App) {
 	hooks.GitOverHTTP(app)
 	hooks.GitOverSSH(app)
 	hooks.GitWebApis(app)
-	hooks.Tasks(app)
-	hooks.Workflows(app)
-}
+		hooks.Tasks(app)
+		hooks.Workflows(app)
+		hooks.Reviews(app)
+	}

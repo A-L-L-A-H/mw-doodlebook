@@ -1,0 +1,18 @@
+services:
+  doodlebook:
+    build: .
+    ports:
+      - "8090:8090"
+      - "8022:8022"
+    volumes:
+      - pb_data:/app/pb_data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8090/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  pb_data:

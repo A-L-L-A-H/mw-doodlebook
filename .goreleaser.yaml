@@ -11,7 +11,7 @@ before:
 
 builds:
   - id: build_noncgo
-    main: ./base
+    main: ./apps/server/cmd/doodlebook
     binary: doodlebook
     ldflags:
       - -s -w -X ganigeorgiev.com/pocketbase/pocketbase.Version={{ .Version }}

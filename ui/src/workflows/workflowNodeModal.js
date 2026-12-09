@@ -13,6 +13,11 @@ export const nodeCatalog = [
     { type: "node_js_code", label: "JavaScript Code", group: "action", icon: "ri-code-line", desc: "Transform data with JS" },
     { type: "node_task_action", label: "Task Action", group: "action", icon: "ri-checkbox-circle-line", desc: "Create or update a task" },
     { type: "node_send_email", label: "Send Email", group: "action", icon: "ri-mail-send-line", desc: "Send an email notification" },
+    { type: "node_webhook_response", label: "Webhook Response", group: "action", icon: "ri-send-plane-2-line", desc: "Custom webhook status & JSON body" },
+    { type: "node_delay", label: "Delay", group: "logic", icon: "ri-time-line", desc: "Wait for N seconds (max 30)" },
+    { type: "node_split_items", label: "Split Items", group: "logic", icon: "ri-node-tree", desc: "Iterate an array to downstream nodes" },
+    { type: "node_pb_query", label: "PocketBase Query", group: "action", icon: "ri-database-2-line", desc: "Query project records (read-only)" },
+    { type: "node_chat_webhook", label: "Chat Webhook", group: "action", icon: "ri-chat-3-line", desc: "Notify Slack, Discord or Telegram" },
 ];
 
 export function nodeDefinition(type) {
@@ -41,6 +46,11 @@ export function defaultNodeConfig(type) {
         case "node_js_code": return { code: "({ ...$input, processed: true })" };
         case "node_task_action": return { action: "create", type: "task", status: "todo", priority: "medium", title: "{{$input.title}}" };
         case "node_send_email": return { to: "", subject: "DoodleBook workflow notification", text: "{{$input.title}}" };
+        case "node_webhook_response": return { statusCode: 200, body: '{"ok":true}' };
+        case "node_delay": return { seconds: 1 };
+        case "node_split_items": return { field: "" };
+        case "node_pb_query": return { collection: "tasks", filter: "", limit: 50 };
+        case "node_chat_webhook": return { provider: "slack", webhookUrl: "", message: "{{$input.title}}" };
         default: return {};
     }
 }
@@ -284,6 +294,57 @@ function configFields(local, type, workflow) {
                 configField(local, "to", "Recipient", "text", "user@example.com"),
                 configField(local, "subject", "Subject", "text", "Notification"),
                 configField(local, "text", "Text body", "textarea", "{{$input.title}}"),
+            ];
+        case "node_webhook_response":
+            return [
+                configField(local, "statusCode", "HTTP status code", "number", "200"),
+                configField(local, "body", "JSON response body", "textarea", '{"ok":true}'),
+            ];
+        case "node_delay":
+            return [
+                configField(local, "seconds", "Delay in seconds (max 30)", "number", "1"),
+            ];
+        case "node_split_items":
+            return [
+                configField(local, "field", "Input field containing array (blank = full input)", "text", "items"),
+            ];
+        case "node_pb_query":
+            return [
+                t.div(
+                    { className: "col-sm-12" },
+                    t.div(
+                        { className: "field" },
+                        t.label(null, "Collection"),
+                        app.components.select({
+                            options: ["tasks", "discussions", "milestones", "repositories"].map((c) => ({ value: c, label: c })),
+                            value: () => local.config.collection || "tasks",
+                            onchange: (opts) => local.config.collection = opts[0]?.value || "tasks",
+                        }),
+                    ),
+                ),
+                configField(local, "filter", "Additional filter (PocketBase syntax)", "text", 'status="todo"'),
+                configField(local, "limit", "Max records (max 500)", "number", "50"),
+            ];
+        case "node_chat_webhook":
+            return [
+                t.div(
+                    { className: "col-sm-12" },
+                    t.div(
+                        { className: "field" },
+                        t.label(null, "Provider"),
+                        app.components.select({
+                            options: [
+                                { value: "slack", label: "Slack" },
+                                { value: "discord", label: "Discord" },
+                                { value: "telegram", label: "Telegram" },
+                            ],
+                            value: () => local.config.provider || "slack",
+                            onchange: (opts) => local.config.provider = opts[0]?.value || "slack",
+                        }),
+                    ),
+                ),
+                configField(local, "webhookUrl", "Webhook URL", "text", "https://hooks.slack.com/..."),
+                configField(local, "message", "Message", "textarea", "{{$input.title}}"),
             ];
         default:
             return [];

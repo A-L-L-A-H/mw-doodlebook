@@ -131,6 +131,10 @@ window.app.components.authButton = function (propsArg = {}) {
 
                             const items = [];
 
+                            for (const notification of app.store.taskNotifications) {
+                                items.push(taskNotificationCard(notification));
+                            }
+
                             for (const notification of app.store.releaseNotifications) {
                                 items.push(releaseNotificationCard(notification));
                             }
@@ -307,6 +311,68 @@ function commentNotificationCard(notification) {
                         t.em(null, "@", notification.expand.comment?.expand?.author?.username),
                     ),
                     t.div({ className: "excerpt" }, excerpt),
+                ];
+            },
+        ),
+        t.span({ className: "date" }, () => app.utils.sinceNow(notification.created)),
+    );
+}
+
+function taskNotificationCard(notification) {
+    const task = notification.expand?.task;
+    const projectName = task?.expand?.project?.name || "";
+    const numberId = app.utils.partialId(task?.id || notification.task);
+    const reason = notification.reason;
+    let reasonText = "task";
+    let iconClass = "ri-checkbox-line";
+
+    if (reason === "assigned") {
+        reasonText = "assigned to you";
+        iconClass = "ri-user-shared-line";
+    } else if (reason === "mentioned") {
+        reasonText = "mentioned you";
+        iconClass = "ri-at-line";
+    } else if (reason === "commented") {
+        reasonText = "commented on";
+        iconClass = "ri-message-2-line";
+    }
+
+    return t.a(
+        {
+            href: () => {
+                if (!task) {
+                    return "#";
+                }
+                return "/" + [
+                    encodeURIComponent(projectName),
+                    "tasks",
+                    numberId,
+                ].join("/");
+            },
+            className: "notification-list-item task-notification",
+        },
+        t.figure(
+            { className: "icon", ariaHidden: true },
+            t.i({ className: iconClass }),
+        ),
+        t.div(
+            { className: "content" },
+            () => {
+                if (!task) {
+                    return "Task notification " + notification.task;
+                }
+                return [
+                    t.div(
+                        {
+                            className: "description",
+                            title: (el) => el.textContent,
+                        },
+                        `Task ${reasonText} `,
+                        t.em(null, "@", task.expand?.author?.username || ""),
+                        ` in ${projectName}#${numberId}: `,
+                        task.title,
+                    ),
+                    t.div({ className: "excerpt" }, app.utils.plainText(app.utils.renderMarkdown(app.utils.truncate(task.content, 150)))),
                 ];
             },
         ),

@@ -99,7 +99,11 @@ func findUsersWithEmailNotifications(app core.App, limit int64) ([]*core.Record,
 			"commentNotifications as cn",
 			dbx.NewExp("cn.user = users.id AND cn.processed = false AND cn.read = false"),
 		).
-		AndWhere(dbx.NewExp("users.verified=true AND users.email != '' AND (rn.id IS NOT NULL OR dn.id IS NOT NULL OR cn.id IS NOT NULL)")).
+		LeftJoin(
+			"taskNotifications as tn",
+			dbx.NewExp("tn.user = users.id AND tn.processed = false AND tn.read = false"),
+		).
+		AndWhere(dbx.NewExp("users.verified=true AND users.email != '' AND (rn.id IS NOT NULL OR dn.id IS NOT NULL OR cn.id IS NOT NULL OR tn.id IS NOT NULL)")).
 		Limit(limit).
 		All(&records)
 
@@ -188,6 +192,7 @@ var notificationCollections = map[string][]string{
 	"releaseNotifications":    {"release.channel.repository.project"},
 	"discussionNotifications": {"discussion.author", "discussion.category.project"},
 	"commentNotifications":    {"comment.author", "comment.discussion.category.project"},
+	"taskNotifications":       {"task.author", "task.assignee", "task.project", "taskComment.author"},
 }
 
 func newBatchNotifier(app core.App, user *core.Record, maxShow int) (*BatchNotifier, error) {

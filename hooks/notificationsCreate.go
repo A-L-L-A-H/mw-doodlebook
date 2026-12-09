@@ -166,28 +166,85 @@ func NotificationsCreate(app core.App) {
 
 		return e.Next()
 	})
-	app.OnRecordAfterUpdateSuccess("releases").BindFunc(func(e *core.RecordEvent) error {
-		// send release notifications, if not already
-		//
-		// note: we are comparing the create and update times to prevent sending notifications
-		// for changes happened 30min after the published release in order to avoid spamming
-		// users since often such changes are result of mass updates like channel reassignments
-		created := e.Record.GetDateTime("created")
-		updated := e.Record.GetDateTime("updated")
-		isDraftToPublish := !e.Record.GetBool("draft") && e.Record.Original().GetBool("draft")
+		app.OnRecordAfterUpdateSuccess("releases").BindFunc(func(e *core.RecordEvent) error {
+			// send release notifications, if not already
+			//
+			// note: we are comparing the create and update times to prevent sending notifications
+			// for changes happened 30min after the published release in order to avoid spamming
+			// users since often such changes are result of mass updates like channel reassignments
+			created := e.Record.GetDateTime("created")
+			updated := e.Record.GetDateTime("updated")
+			isDraftToPublish := !e.Record.GetBool("draft") && e.Record.Original().GetBool("draft")
 
-		if isDraftToPublish || updated.Sub(created) <= 30*time.Minute {
-			routine.FireAndForget(func() {
-				err := createReleaseNotifications(app, e.Record)
-				if err != nil {
-					e.App.Logger().Warn(
-						"Failed to create release notification for all subscribed users",
-						slog.String("error", err.Error()),
-						slog.String("release", e.Record.Id),
-					)
-				}
-			})
+			if isDraftToPublish || updated.Sub(created) <= 30*time.Minute {
+				routine.FireAndForget(func() {
+					err := createReleaseNotifications(app, e.Record)
+					if err != nil {
+						e.App.Logger().Warn(
+							"Failed to create release notification for all subscribed users",
+							slog.String("error", err.Error()),
+							slog.String("release", e.Record.Id),
+						)
+					}
+				})
+			}
+
+			return e.Next()
+		})
+
+	// Task notifications
+	// -------------------------------------------------------------------
+	app.OnRecordAfterCreateSuccess("tasks").BindFunc(func(e *core.RecordEvent) error {
+		routine.FireAndForget(func() {
+			err := createTaskNotifications(app, e.Record, "")
+			if err != nil {
+				e.App.Logger().Warn(
+					"Failed to create task notifications",
+					slog.String("error", err.Error()),
+					slog.String("task", e.Record.Id),
+				)
+			}
+		})
+
+		return e.Next()
+	})
+
+	app.OnRecordAfterUpdateSuccess("tasks").BindFunc(func(e *core.RecordEvent) error {
+		oldAssignee := e.Record.Original().GetString("assignee")
+		newAssignee := e.Record.GetString("assignee")
+
+		// only notify if assignee changed
+		if oldAssignee == newAssignee {
+			return e.Next()
 		}
+
+		routine.FireAndForget(func() {
+			err := createTaskNotifications(app, e.Record, oldAssignee)
+			if err != nil {
+				e.App.Logger().Warn(
+					"Failed to create task assignee notifications",
+					slog.String("error", err.Error()),
+					slog.String("task", e.Record.Id),
+				)
+			}
+		})
+
+		return e.Next()
+	})
+
+	// Task comment notifications
+	// -------------------------------------------------------------------
+	app.OnRecordAfterCreateSuccess("taskComments").BindFunc(func(e *core.RecordEvent) error {
+		routine.FireAndForget(func() {
+			err := createTaskCommentNotifications(app, e.Record)
+			if err != nil {
+				e.App.Logger().Warn(
+					"Failed to create task comment notifications",
+					slog.String("error", err.Error()),
+					slog.String("taskComment", e.Record.Id),
+				)
+			}
+		})
 
 		return e.Next()
 	})
@@ -835,6 +892,192 @@ func createDiscussionNotification(app core.App, userId string, discussionId stri
 			"user":       userId,
 			"discussion": discussionId,
 		})
+		if findErr == nil {
+			return nil // already exist
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// Task notifications
+// -------------------------------------------------------------------
+
+func createTaskNotifications(app core.App, task *core.Record, oldAssignee string) error {
+	if task.GetBool(NoNotificationsKey) {
+		return nil
+	}
+
+	taskId := task.Id
+	authorId := task.GetString("author")
+	assigneeId := task.GetString("assignee")
+	content := task.GetString("content")
+	title := task.GetString("title")
+
+	var errs []error
+	exclude := make(map[string]struct{})
+
+	// 1. Assignee notification (if assignee changed or new task with assignee)
+	if assigneeId != "" && assigneeId != authorId {
+		if _, ok := exclude[assigneeId]; !ok {
+			if oldAssignee == "" || oldAssignee != assigneeId {
+				reason := "assigned"
+				if oldAssignee != "" {
+					reason = "assigned" // reassigned
+				}
+				err := createTaskNotification(app, assigneeId, taskId, "", reason, false)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("failed to create task notification for assignee %s: %w", assigneeId, err))
+				} else {
+					exclude[assigneeId] = struct{}{}
+				}
+			}
+		}
+	}
+
+	// 2. @mentions in task content
+	mentionedUsers, err := findMentionedUsers(app, content, maxMentions)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("failed to find mentioned users in task: %w", err))
+	} else {
+		for _, user := range mentionedUsers {
+			if _, ok := exclude[user.Id]; ok {
+				continue
+			}
+			// don't notify author about their own mentions
+			if user.Id == authorId {
+				continue
+			}
+			err := createTaskNotification(app, user.Id, taskId, "", "mentioned", false)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to create task mention notification for %s: %w", user.Id, err))
+			} else {
+				exclude[user.Id] = struct{}{}
+			}
+		}
+	}
+
+	// 3. @mentions in title
+	mentionedUsers, err = findMentionedUsers(app, title, maxMentions)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("failed to find mentioned users in task title: %w", err))
+	} else {
+		for _, user := range mentionedUsers {
+			if _, ok := exclude[user.Id]; ok {
+				continue
+			}
+			if user.Id == authorId {
+				continue
+			}
+			err := createTaskNotification(app, user.Id, taskId, "", "mentioned", false)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to create task title mention notification for %s: %w", user.Id, err))
+			} else {
+				exclude[user.Id] = struct{}{}
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func createTaskCommentNotifications(app core.App, comment *core.Record) error {
+	if comment.GetBool(NoNotificationsKey) {
+		return nil
+	}
+
+	taskId := comment.GetString("task")
+	commentId := comment.Id
+	authorId := comment.GetString("author")
+	content := comment.GetString("content")
+
+	// load task to get assignee and author
+	task, err := app.FindRecordById("tasks", taskId)
+	if err != nil {
+		return fmt.Errorf("failed to retrieve task %s: %w", taskId, err)
+	}
+
+	taskAuthorId := task.GetString("author")
+	taskAssigneeId := task.GetString("assignee")
+
+	var errs []error
+	exclude := make(map[string]struct{})
+
+	// don't notify the comment author about their own comment
+	exclude[authorId] = struct{}{}
+
+	// 1. Notify task author (if different from comment author)
+	if taskAuthorId != "" && taskAuthorId != authorId {
+		if _, ok := exclude[taskAuthorId]; !ok {
+			err := createTaskNotification(app, taskAuthorId, taskId, commentId, "commented", false)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to create task comment notification for task author %s: %w", taskAuthorId, err))
+			} else {
+				exclude[taskAuthorId] = struct{}{}
+			}
+		}
+	}
+
+	// 2. Notify assignee (if different from comment author and task author)
+	if taskAssigneeId != "" && taskAssigneeId != authorId && taskAssigneeId != taskAuthorId {
+		if _, ok := exclude[taskAssigneeId]; !ok {
+			err := createTaskNotification(app, taskAssigneeId, taskId, commentId, "commented", false)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to create task comment notification for assignee %s: %w", taskAssigneeId, err))
+			} else {
+				exclude[taskAssigneeId] = struct{}{}
+			}
+		}
+	}
+
+	// 3. @mentions in comment content
+	mentionedUsers, err := findMentionedUsers(app, content, maxMentions)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("failed to find mentioned users in task comment: %w", err))
+	} else {
+		for _, user := range mentionedUsers {
+			if _, ok := exclude[user.Id]; ok {
+				continue
+			}
+			err := createTaskNotification(app, user.Id, taskId, commentId, "mentioned", false)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to create task comment mention notification for %s: %w", user.Id, err))
+			} else {
+				exclude[user.Id] = struct{}{}
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func createTaskNotification(app core.App, userId string, taskId string, taskCommentId string, reason string, processed bool) error {
+	taskNotifications, err := app.FindCachedCollectionByNameOrId("taskNotifications")
+	if err != nil {
+		return err
+	}
+
+	notification := core.NewRecord(taskNotifications)
+	notification.Set("user", userId)
+	notification.Set("task", taskId)
+	if taskCommentId != "" {
+		notification.Set("taskComment", taskCommentId)
+	}
+	notification.Set("reason", reason)
+	notification.Set("processed", processed)
+
+	err = app.Save(notification)
+	if err != nil {
+		// check if the error was because of already existing record
+		filter := "user={:user} && task={:task}"
+		params := dbx.Params{"user": userId, "task": taskId}
+		if taskCommentId != "" {
+			filter += " && taskComment={:taskComment}"
+			params["taskComment"] = taskCommentId
+		}
+		_, findErr := app.FindFirstRecordByFilter(taskNotifications, filter, params)
 		if findErr == nil {
 			return nil // already exist
 		}

@@ -48,6 +48,10 @@ type workflowNodeLog struct {
 }
 
 var templatePattern = regexp.MustCompile(`\{\{\s*\$?input\.([a-zA-Z0-9_.]+)\s*\}\}`)
+var secretPattern = regexp.MustCompile(`\{\{\s*\$secrets\.([A-Z0-9_]+)\s*\}\}`)
+
+// maxWebhookResponseSize limits how large a custom webhook response body can be.
+const maxWebhookResponseSize = 1 << 20 // 1MB
 
 // Workflows registers the workflow engine, API endpoints and event bindings.
 func Workflows(app core.App) {
@@ -74,6 +78,30 @@ func Workflows(app core.App) {
 			execution, err := executeWorkflow(e.App, workflow, "manual", payload)
 			if err != nil {
 				return e.InternalServerError("Failed to run workflow", err)
+			}
+
+			return e.JSON(200, map[string]any{"execution": execution})
+		})
+
+		// re-run endpoint (maintainers only) - replays a previous execution's input payload
+		apiGroup.POST("/rerun/{executionId}", func(e *core.RequestEvent) error {
+			if !isWorkflowMaintainer(e) {
+				return e.ForbiddenError("Only maintainers can re-run workflows.", nil)
+			}
+
+			previous, err := e.App.FindRecordById("workflowExecutions", e.Request.PathValue("executionId"))
+			if err != nil {
+				return e.NotFoundError("Missing or invalid execution", err)
+			}
+			workflow, err := e.App.FindRecordById("workflows", previous.GetString("workflow"))
+			if err != nil {
+				return e.NotFoundError("Missing or invalid workflow", err)
+			}
+
+			payload := asMap(previous.Get("inputPayload"))
+			execution, err := executeWorkflow(e.App, workflow, "rerun", payload)
+			if err != nil {
+				return e.InternalServerError("Failed to re-run workflow", err)
 			}
 
 			return e.JSON(200, map[string]any{"execution": execution})
@@ -113,6 +141,27 @@ func Workflows(app core.App) {
 			execution, err := executeWorkflow(e.App, workflow, "webhook", payload)
 			if err != nil {
 				return e.InternalServerError("Failed to run workflow", err)
+			}
+
+			// check if a node_webhook_response node provided a custom response
+			output := asMap(execution.Get("outputPayload"))
+			if custom, ok := output["_webhookResponse"]; ok {
+				resp := asMap(custom)
+				statusCode := cast.ToInt(resp["statusCode"])
+				if statusCode < 100 || statusCode > 599 {
+					statusCode = 200
+				}
+				body := resp["body"]
+				if body == nil {
+					body = resp["json"]
+				}
+				if body == nil {
+					body = map[string]any{
+						"status":      execution.GetString("status"),
+						"executionId": execution.Id,
+					}
+				}
+				return e.JSON(statusCode, body)
 			}
 
 			return e.JSON(200, map[string]any{
@@ -284,6 +333,9 @@ func executeWorkflow(app core.App, workflow *core.Record, triggerEvent string, p
 	start := time.Now()
 	nodes, edges := parseWorkflowGraph(workflow)
 
+	// load project-scoped secrets for {{$secrets.KEY}} and Goja $secrets
+	secrets := loadWorkflowSecrets(app, workflow.GetString("project"))
+
 	nodeById := map[string]workflowNode{}
 	for _, n := range nodes {
 		nodeById[n.Id] = n
@@ -309,59 +361,70 @@ func executeWorkflow(app core.App, workflow *core.Record, triggerEvent string, p
 		queue := []graphTask{{node: *startNode, input: payload}}
 		visited := map[string]int{}
 
-		for len(queue) > 0 {
-			task := queue[0]
-			queue = queue[1:]
+			for len(queue) > 0 {
+				task := queue[0]
+				queue = queue[1:]
 
-			visited[task.node.Id]++
-			if visited[task.node.Id] > 20 {
-				logs = append(logs, workflowNodeLog{
-					NodeId: task.node.Id, NodeLabel: task.node.Label,
-					Status: "failed", Error: "loop detected (node executed more than 20 times)",
-					Input: task.input,
-				})
-				finalStatus = "failed"
-				continue
-			}
-
-			nodeStart := time.Now()
-			output, branch, nodeErr := runWorkflowNode(app, task.node, task.input, workflow)
-			logEntry := workflowNodeLog{
-				NodeId:     task.node.Id,
-				NodeLabel:  task.node.Label,
-				DurationMs: time.Since(nodeStart).Milliseconds(),
-				Input:      task.input,
-				Output:     output,
-			}
-			if nodeErr != nil {
-				logEntry.Status = "failed"
-				logEntry.Error = nodeErr.Error()
-				finalStatus = "failed"
-			} else {
-				logEntry.Status = "success"
-				finalOutput = output
-			}
-			logs = append(logs, logEntry)
-
-			if nodeErr != nil {
-				continue
-			}
-
-			// follow outgoing edges
-			for _, edge := range edges {
-				if edge.Source != task.node.Id {
+				visited[task.node.Id]++
+				if visited[task.node.Id] > 20 {
+					logs = append(logs, workflowNodeLog{
+						NodeId: task.node.Id, NodeLabel: task.node.Label,
+						Status: "failed", Error: "loop detected (node executed more than 20 times)",
+						Input: task.input,
+					})
+					finalStatus = "failed"
 					continue
 				}
-				if branch != "" && edge.SourcePort != "" && edge.SourcePort != branch {
+
+				nodeStart := time.Now()
+				output, branch, nodeErr := runWorkflowNode(app, task.node, task.input, workflow, secrets)
+				logEntry := workflowNodeLog{
+					NodeId:     task.node.Id,
+					NodeLabel:  task.node.Label,
+					DurationMs: time.Since(nodeStart).Milliseconds(),
+					Input:      task.input,
+					Output:     output,
+				}
+				if nodeErr != nil {
+					logEntry.Status = "failed"
+					logEntry.Error = nodeErr.Error()
+					finalStatus = "failed"
+				} else {
+					logEntry.Status = "success"
+					finalOutput = output
+				}
+				logs = append(logs, logEntry)
+
+				if nodeErr != nil {
 					continue
 				}
-				target, ok := nodeById[edge.Target]
-				if !ok {
-					continue
+
+				// follow outgoing edges
+				for _, edge := range edges {
+					if edge.Source != task.node.Id {
+						continue
+					}
+					if branch != "" && edge.SourcePort != "" && edge.SourcePort != branch {
+						continue
+					}
+					target, ok := nodeById[edge.Target]
+					if !ok {
+						continue
+					}
+
+					// node_split_items: enqueue the target once per array element
+					if task.node.Type == "node_split_items" {
+						if items, ok := output.([]any); ok {
+							for _, item := range items {
+								queue = append(queue, graphTask{node: target, input: item})
+							}
+							continue
+						}
+					}
+
+					queue = append(queue, graphTask{node: target, input: output})
 				}
-				queue = append(queue, graphTask{node: target, input: output})
 			}
-		}
 	}
 
 	execution.Set("status", finalStatus)
@@ -419,19 +482,28 @@ func asMap(input any) map[string]any {
 	if m, ok := input.(map[string]any); ok {
 		return m
 	}
-	if b, ok := input.([]byte); ok {
-		result := map[string]any{}
-		_ = json.Unmarshal(b, &result)
-		return result
+	if input == nil {
+		return map[string]any{}
 	}
-	return map[string]any{}
+
+	// PocketBase JSON fields (types.JSON) are named byte slices, so normalize
+	// through encoding/json instead of a []byte type assertion.
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		return map[string]any{}
+	}
+	result := map[string]any{}
+	if json.Unmarshal(encoded, &result) != nil {
+		return map[string]any{}
+	}
+	return result
 }
 
 // -------------------------------------------------------------------
 // Node implementations
 // -------------------------------------------------------------------
 
-func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.Record) (any, string, error) {
+func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.Record, secrets map[string]any) (any, string, error) {
 	switch node.Type {
 	case "trigger_webhook", "trigger_cron", "trigger_git_push",
 		"trigger_task_event", "trigger_discussion_event", "trigger_manual":
@@ -470,21 +542,21 @@ func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.
 		if method == "" {
 			method = http.MethodGet
 		}
-		url := renderTemplate(cast.ToString(cfg["url"]), input)
+		url := renderTemplate(cast.ToString(cfg["url"]), input, secrets)
 		if url == "" {
 			return nil, "", fmt.Errorf("HTTP request node requires a URL")
 		}
 
 		var body io.Reader
 		if rawBody := cast.ToString(cfg["body"]); rawBody != "" {
-			body = strings.NewReader(renderTemplate(rawBody, input))
+			body = strings.NewReader(renderTemplate(rawBody, input, secrets))
 		}
 		req, err := http.NewRequest(method, url, body)
 		if err != nil {
 			return nil, "", err
 		}
 		for key, val := range asMap(cfg["headers"]) {
-			req.Header.Set(key, renderTemplate(cast.ToString(val), input))
+			req.Header.Set(key, renderTemplate(cast.ToString(val), input, secrets))
 		}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -517,7 +589,7 @@ func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.
 		if script == "" {
 			return nil, "", fmt.Errorf("JavaScript node requires code")
 		}
-		out, err := runGojaScript(app, script, input, workflow)
+		out, err := runGojaScript(app, script, input, workflow, secrets)
 		return out, "", err
 
 	case "node_task_action":
@@ -529,14 +601,14 @@ func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.
 		}
 
 		if action == "update" {
-			taskId := renderTemplate(cast.ToString(cfg["taskId"]), input)
+			taskId := renderTemplate(cast.ToString(cfg["taskId"]), input, secrets)
 			record, err := app.FindRecordById("tasks", taskId)
 			if err != nil {
 				return nil, "", err
 			}
 			for _, field := range []string{"status", "priority", "title", "content", "assignee"} {
 				if raw, ok := cfg[field]; ok && cast.ToString(raw) != "" {
-					record.Set(field, renderTemplate(cast.ToString(raw), input))
+					record.Set(field, renderTemplate(cast.ToString(raw), input, secrets))
 				}
 			}
 			if err := app.Save(record); err != nil {
@@ -547,14 +619,14 @@ func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.
 
 		// default: create
 		record := core.NewRecord(tasksCollection)
-		projectId := renderTemplate(cast.ToString(cfg["project"]), input)
+		projectId := renderTemplate(cast.ToString(cfg["project"]), input, secrets)
 		if projectId == "" {
 			projectId = cast.ToString(lookupInput(input, "project"))
 		}
 		if projectId == "" {
 			projectId = workflow.GetString("project")
 		}
-		authorId := renderTemplate(cast.ToString(cfg["author"]), input)
+		authorId := renderTemplate(cast.ToString(cfg["author"]), input, secrets)
 		if authorId == "" {
 			authorId = cast.ToString(lookupInput(input, "author"))
 		}
@@ -568,9 +640,9 @@ func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.
 		record.Set("type", defaultString(cast.ToString(cfg["type"]), "task"))
 		record.Set("status", defaultString(cast.ToString(cfg["status"]), "todo"))
 		record.Set("priority", defaultString(cast.ToString(cfg["priority"]), "medium"))
-		record.Set("title", renderTemplate(cast.ToString(cfg["title"]), input))
-		record.Set("content", renderTemplate(cast.ToString(cfg["content"]), input))
-		record.Set("assignee", renderTemplate(cast.ToString(cfg["assignee"]), input))
+		record.Set("title", renderTemplate(cast.ToString(cfg["title"]), input, secrets))
+		record.Set("content", renderTemplate(cast.ToString(cfg["content"]), input, secrets))
+		record.Set("assignee", renderTemplate(cast.ToString(cfg["assignee"]), input, secrets))
 		if err := app.Save(record); err != nil {
 			return nil, "", err
 		}
@@ -578,20 +650,161 @@ func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.
 
 	case "node_send_email":
 		cfg := asMap(node.Config)
-		to := renderTemplate(cast.ToString(cfg["to"]), input)
+		to := renderTemplate(cast.ToString(cfg["to"]), input, secrets)
 		if to == "" {
 			return nil, "", fmt.Errorf("Email node requires a recipient")
 		}
 		message := &mailer.Message{
 			To:      []mail.Address{{Address: to}},
-			Subject: renderTemplate(cast.ToString(cfg["subject"]), input),
-			HTML:    renderTemplate(cast.ToString(cfg["html"]), input),
-			Text:    renderTemplate(cast.ToString(cfg["text"]), input),
+			Subject: renderTemplate(cast.ToString(cfg["subject"]), input, secrets),
+			HTML:    renderTemplate(cast.ToString(cfg["html"]), input, secrets),
+			Text:    renderTemplate(cast.ToString(cfg["text"]), input, secrets),
 		}
 		if err := app.NewMailClient().Send(message); err != nil {
 			return nil, "", err
 		}
 		return map[string]any{"sent": true, "to": to}, "", nil
+
+	case "node_webhook_response":
+		cfg := asMap(node.Config)
+		statusCode := cast.ToInt(cfg["statusCode"])
+		if statusCode < 100 || statusCode > 599 {
+			statusCode = 200
+		}
+		body := map[string]any{}
+		if rawBody := cast.ToString(cfg["body"]); rawBody != "" {
+			rendered := renderTemplate(rawBody, input, secrets)
+			var parsed any
+			if json.Unmarshal([]byte(rendered), &parsed) == nil {
+				body = asMap(parsed)
+			} else {
+				body = map[string]any{"message": rendered}
+			}
+		}
+		// store the custom response in the output so the webhook handler can pick it up
+		return map[string]any{
+			"_webhookResponse": map[string]any{
+				"statusCode": statusCode,
+				"body":       body,
+			},
+			"statusCode": statusCode,
+			"body":       body,
+		}, "", nil
+
+	case "node_delay":
+		cfg := asMap(node.Config)
+		seconds := cast.ToInt(cfg["seconds"])
+		if seconds < 0 {
+			seconds = 0
+		}
+		if seconds > 30 {
+			seconds = 30 // safety cap
+		}
+		if seconds > 0 {
+			time.Sleep(time.Duration(seconds) * time.Second)
+		}
+		return map[string]any{"delayed": seconds}, "", nil
+
+	case "node_split_items":
+		cfg := asMap(node.Config)
+		field := cast.ToString(cfg["field"])
+		source := input
+		if field != "" {
+			source = lookupInput(input, field)
+		}
+		items, ok := source.([]any)
+		if !ok {
+			// try to coerce from a JSON string
+			if raw := cast.ToString(source); raw != "" {
+				var parsed any
+				if json.Unmarshal([]byte(raw), &parsed) == nil {
+					items, ok = parsed.([]any)
+				}
+			}
+		}
+		if !ok {
+			return nil, "", fmt.Errorf("Split Items node requires an array input")
+		}
+		return items, "", nil
+
+	case "node_pb_query":
+		cfg := asMap(node.Config)
+		collectionName := cast.ToString(cfg["collection"])
+		allowed := map[string]bool{"tasks": true, "discussions": true, "milestones": true, "repositories": true}
+		if !allowed[collectionName] {
+			return nil, "", fmt.Errorf("PocketBase Query node: unsupported collection %q", collectionName)
+		}
+		projectId := workflow.GetString("project")
+		if projectId == "" {
+			projectId = cast.ToString(lookupInput(input, "project"))
+		}
+		if projectId == "" {
+			return nil, "", fmt.Errorf("PocketBase Query node requires a project")
+		}
+		limit := cast.ToInt(cfg["limit"])
+		if limit <= 0 {
+			limit = 50
+		}
+		if limit > 500 {
+			limit = 500
+		}
+		filter := "project = {:project}"
+		if extra := renderTemplate(cast.ToString(cfg["filter"]), input, secrets); extra != "" {
+			filter += " && (" + extra + ")"
+		}
+		records, err := app.FindRecordsByFilter(collectionName, filter, "-created", limit, 0, dbx.Params{"project": projectId})
+		if err != nil {
+			return nil, "", err
+		}
+		result := make([]map[string]any, 0, len(records))
+		for _, r := range records {
+			result = append(result, map[string]any{"id": r.Id, "data": r})
+		}
+		return result, "", nil
+
+	case "node_chat_webhook":
+		cfg := asMap(node.Config)
+		provider := strings.ToLower(cast.ToString(cfg["provider"]))
+		webhookURL := renderTemplate(cast.ToString(cfg["webhookUrl"]), input, secrets)
+		if webhookURL == "" {
+			webhookURL = renderTemplate(cast.ToString(cfg["url"]), input, secrets)
+		}
+		if webhookURL == "" {
+			return nil, "", fmt.Errorf("Chat Webhook node requires a webhook URL")
+		}
+		message := renderTemplate(cast.ToString(cfg["message"]), input, secrets)
+		if message == "" {
+			message = renderTemplate(cast.ToString(cfg["text"]), input, secrets)
+		}
+		var payload map[string]any
+		switch provider {
+		case "discord":
+			payload = map[string]any{"content": message}
+		case "telegram":
+			payload = map[string]any{"text": message, "parse_mode": "Markdown"}
+		default: // slack
+			payload = map[string]any{"text": message}
+		}
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return nil, "", err
+		}
+		req, err := http.NewRequest(http.MethodPost, webhookURL, strings.NewReader(string(encoded)))
+		if err != nil {
+			return nil, "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		client := &http.Client{Timeout: 15 * time.Second}
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(res.Body, maxWebhookResponseSize))
+		if res.StatusCode >= 400 {
+			return nil, "", fmt.Errorf("Chat webhook failed with status %d: %s", res.StatusCode, string(body))
+		}
+		return map[string]any{"sent": true, "provider": provider, "status": res.StatusCode}, "", nil
 
 	default:
 		return input, "", fmt.Errorf("unknown workflow node type %q", node.Type)
@@ -605,7 +818,7 @@ func defaultString(value, fallback string) string {
 	return value
 }
 
-func runGojaScript(app core.App, script string, input any, workflow *core.Record) (any, error) {
+func runGojaScript(app core.App, script string, input any, workflow *core.Record, secrets map[string]any) (any, error) {
 	vm := goja.New()
 
 	// expose the input payload as `$input` and a helper to get nested values
@@ -617,6 +830,9 @@ func runGojaScript(app core.App, script string, input any, workflow *core.Record
 		"appUrl":     app.Settings().Meta.AppURL,
 		"workflowId": workflow.Id,
 	}); err != nil {
+		return nil, err
+	}
+	if err := vm.Set("$secrets", secrets); err != nil {
 		return nil, err
 	}
 	if err := vm.Set("$log", func(args ...any) {
@@ -655,8 +871,8 @@ func runGojaScript(app core.App, script string, input any, workflow *core.Record
 // Template + lookup helpers
 // -------------------------------------------------------------------
 
-func renderTemplate(template string, input any) string {
-	return templatePattern.ReplaceAllStringFunc(template, func(match string) string {
+func renderTemplate(template string, input any, secretMaps ...map[string]any) string {
+	result := templatePattern.ReplaceAllStringFunc(template, func(match string) string {
 		parts := templatePattern.FindStringSubmatch(match)
 		if len(parts) < 2 {
 			return match
@@ -667,6 +883,42 @@ func renderTemplate(template string, input any) string {
 		}
 		return cast.ToString(val)
 	})
+
+	var secrets map[string]any
+	if len(secretMaps) > 0 {
+		secrets = secretMaps[0]
+	}
+	if len(secrets) == 0 {
+		return result
+	}
+
+	return secretPattern.ReplaceAllStringFunc(result, func(match string) string {
+		parts := secretPattern.FindStringSubmatch(match)
+		if len(parts) < 2 {
+			return match
+		}
+		val, ok := secrets[parts[1]]
+		if !ok {
+			return ""
+		}
+		return cast.ToString(val)
+	})
+}
+
+// loadWorkflowSecrets loads all secrets that belong to the workflow's project.
+func loadWorkflowSecrets(app core.App, projectId string) map[string]any {
+	secrets := map[string]any{}
+	if projectId == "" {
+		return secrets
+	}
+	records, err := app.FindAllRecords("workflowSecrets", dbx.HashExp{"project": projectId})
+	if err != nil {
+		return secrets
+	}
+	for _, r := range records {
+		secrets[r.GetString("key")] = r.GetString("value")
+	}
+	return secrets
 }
 
 func lookupInput(input any, path string) any {
