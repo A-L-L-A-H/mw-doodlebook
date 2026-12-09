@@ -4,6 +4,8 @@ test_pb_data/auxiliary.*
 test_pb_data/types.d.ts
 
 pb_data/
+bin/
+.preview-data/
 .xkcode/
 /.vscode/
 .idea

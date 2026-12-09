@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
 
 export default defineConfig({
     envPrefix: "DOODLEBOOK",
@@ -29,6 +30,7 @@ export default defineConfig({
         },
     },
     plugins: [
+        react(),
         {
             name: "temp-version-query",
             transformIndexHtml(html) {

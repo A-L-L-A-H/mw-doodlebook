@@ -20,7 +20,7 @@ func TestVanityImport(t *testing.T) {
 			ExpectedStatus: 200,
 			ExpectedContent: []string{
 				// regular static index.html
-				`/shablon.iife.js`,
+				`/@assets/index.js`,
 			},
 			NotExpectedContent: []string{
 				`<meta name="go-import" content="`,
