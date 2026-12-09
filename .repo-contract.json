@@ -5,7 +5,9 @@
   "managed": true,
   "branch": "dev",
   "github": "A-L-L-A-H/mw-doodlebook",
-  "domains": [],
+  "domains": [
+    "doodlebook.apps.e-isp.id"
+  ],
   "composeFile": "docker-compose.yml",
   "consumer": false,
   "stack": [],
