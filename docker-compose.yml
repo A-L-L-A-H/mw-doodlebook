@@ -1,18 +1,27 @@
+# MoonWitness DoodleBook — Unified Go 1.27 Dev, Webhook Broker, Vault, AI Router, OIDC & Agent Hub
 services:
   doodlebook:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     ports:
-      - "8090:8090"
-      - "8022:8022"
+      - '8090:8090'
+      - '2222:2222'
+    environment:
+      - DOODLEBOOK_SSH_ADDR=0.0.0.0:2222
+      - OIDC_ISSUER=${OIDC_ISSUER:-https://doodlebook.apps.e-isp.id}
+      - OIDC_AUDIENCE=${OIDC_AUDIENCE:-mw-identity}
+    read_only: true
+    tmpfs:
+      - /tmp
     volumes:
-      - pb_data:/app/pb_data
-    restart: unless-stopped
+      - doodlebook_data:/pb_data
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8090/"]
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8090/healthz']
       interval: 30s
       timeout: 3s
       retries: 3
-      start_period: 10s
+    restart: unless-stopped
 
 volumes:
-  pb_data:
+  doodlebook_data:

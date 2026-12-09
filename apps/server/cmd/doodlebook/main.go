@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/plugins/jsvm"
@@ -69,6 +70,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if sshAddr == "" {
+		sshAddr = strings.TrimSpace(os.Getenv("DOODLEBOOK_SSH_ADDR"))
+	}
 
 	// ---------------------------------------------------------------
 	// Plugins and hooks:
@@ -107,6 +111,8 @@ func main() {
 
 		return e.Next()
 	})
+
+	registerAgentCommands(app)
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)

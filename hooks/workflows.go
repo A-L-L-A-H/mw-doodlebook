@@ -249,24 +249,24 @@ func syncWorkflowCronJobs(app core.App) {
 		if expr == "" {
 			continue
 		}
-			workflowId := wf.Id
-			if err := app.Cron().Add("workflow_"+workflowId, expr, func() {
-				routine.FireAndForget(func() {
-					latest, err := app.FindRecordById("workflows", workflowId)
-					if err != nil || !latest.GetBool("active") || latest.GetString("triggerType") != "cron" {
-						return
-					}
-					if _, err := executeWorkflow(app, latest, "cron", map[string]any{
-						"workflowId":  workflowId,
-						"project":     latest.GetString("project"),
-						"scheduledAt": time.Now().UTC().Format(time.RFC3339),
-					}); err != nil {
-						app.Logger().Warn("Scheduled workflow execution failed", "workflow", workflowId, "error", err)
-					}
-				})
-			}); err != nil {
-				app.Logger().Warn("Failed to register workflow cron job", "workflow", workflowId, "error", err)
-			}
+		workflowId := wf.Id
+		if err := app.Cron().Add("workflow_"+workflowId, expr, func() {
+			routine.FireAndForget(func() {
+				latest, err := app.FindRecordById("workflows", workflowId)
+				if err != nil || !latest.GetBool("active") || latest.GetString("triggerType") != "cron" {
+					return
+				}
+				if _, err := executeWorkflow(app, latest, "cron", map[string]any{
+					"workflowId":  workflowId,
+					"project":     latest.GetString("project"),
+					"scheduledAt": time.Now().UTC().Format(time.RFC3339),
+				}); err != nil {
+					app.Logger().Warn("Scheduled workflow execution failed", "workflow", workflowId, "error", err)
+				}
+			})
+		}); err != nil {
+			app.Logger().Warn("Failed to register workflow cron job", "workflow", workflowId, "error", err)
+		}
 	}
 }
 
@@ -361,70 +361,70 @@ func executeWorkflow(app core.App, workflow *core.Record, triggerEvent string, p
 		queue := []graphTask{{node: *startNode, input: payload}}
 		visited := map[string]int{}
 
-			for len(queue) > 0 {
-				task := queue[0]
-				queue = queue[1:]
+		for len(queue) > 0 {
+			task := queue[0]
+			queue = queue[1:]
 
-				visited[task.node.Id]++
-				if visited[task.node.Id] > 20 {
-					logs = append(logs, workflowNodeLog{
-						NodeId: task.node.Id, NodeLabel: task.node.Label,
-						Status: "failed", Error: "loop detected (node executed more than 20 times)",
-						Input: task.input,
-					})
-					finalStatus = "failed"
-					continue
-				}
-
-				nodeStart := time.Now()
-				output, branch, nodeErr := runWorkflowNode(app, task.node, task.input, workflow, secrets)
-				logEntry := workflowNodeLog{
-					NodeId:     task.node.Id,
-					NodeLabel:  task.node.Label,
-					DurationMs: time.Since(nodeStart).Milliseconds(),
-					Input:      task.input,
-					Output:     output,
-				}
-				if nodeErr != nil {
-					logEntry.Status = "failed"
-					logEntry.Error = nodeErr.Error()
-					finalStatus = "failed"
-				} else {
-					logEntry.Status = "success"
-					finalOutput = output
-				}
-				logs = append(logs, logEntry)
-
-				if nodeErr != nil {
-					continue
-				}
-
-				// follow outgoing edges
-				for _, edge := range edges {
-					if edge.Source != task.node.Id {
-						continue
-					}
-					if branch != "" && edge.SourcePort != "" && edge.SourcePort != branch {
-						continue
-					}
-					target, ok := nodeById[edge.Target]
-					if !ok {
-						continue
-					}
-
-					// node_split_items: enqueue the target once per array element
-					if task.node.Type == "node_split_items" {
-						if items, ok := output.([]any); ok {
-							for _, item := range items {
-								queue = append(queue, graphTask{node: target, input: item})
-							}
-							continue
-						}
-					}
-
-					queue = append(queue, graphTask{node: target, input: output})
-				}
+			visited[task.node.Id]++
+			if visited[task.node.Id] > 20 {
+				logs = append(logs, workflowNodeLog{
+					NodeId: task.node.Id, NodeLabel: task.node.Label,
+					Status: "failed", Error: "loop detected (node executed more than 20 times)",
+					Input: task.input,
+				})
+				finalStatus = "failed"
+				continue
 			}
+
+			nodeStart := time.Now()
+			output, branch, nodeErr := runWorkflowNode(app, task.node, task.input, workflow, secrets)
+			logEntry := workflowNodeLog{
+				NodeId:     task.node.Id,
+				NodeLabel:  task.node.Label,
+				DurationMs: time.Since(nodeStart).Milliseconds(),
+				Input:      task.input,
+				Output:     output,
+			}
+			if nodeErr != nil {
+				logEntry.Status = "failed"
+				logEntry.Error = nodeErr.Error()
+				finalStatus = "failed"
+			} else {
+				logEntry.Status = "success"
+				finalOutput = output
+			}
+			logs = append(logs, logEntry)
+
+			if nodeErr != nil {
+				continue
+			}
+
+			// follow outgoing edges
+			for _, edge := range edges {
+				if edge.Source != task.node.Id {
+					continue
+				}
+				if branch != "" && edge.SourcePort != "" && edge.SourcePort != branch {
+					continue
+				}
+				target, ok := nodeById[edge.Target]
+				if !ok {
+					continue
+				}
+
+				// node_split_items: enqueue the target once per array element
+				if task.node.Type == "node_split_items" {
+					if items, ok := output.([]any); ok {
+						for _, item := range items {
+							queue = append(queue, graphTask{node: target, input: item})
+						}
+						continue
+					}
+				}
+
+				queue = append(queue, graphTask{node: target, input: output})
+			}
+		}
 	}
 
 	execution.Set("status", finalStatus)
@@ -806,6 +806,17 @@ func runWorkflowNode(app core.App, node workflowNode, input any, workflow *core.
 		}
 		return map[string]any{"sent": true, "provider": provider, "status": res.StatusCode}, "", nil
 
+	case "node_ai_chat":
+		cfg := asMap(node.Config)
+		model := defaultString(renderTemplate(cast.ToString(cfg["model"]), input, secrets), "calo-fast")
+		prompt := renderTemplate(cast.ToString(cfg["prompt"]), input, secrets)
+		if prompt == "" {
+			return nil, "", fmt.Errorf("AI Chat node requires a prompt")
+		}
+		system := renderTemplate(cast.ToString(cfg["system"]), input, secrets)
+		out, err := ExecuteAIChat(app, model, prompt, system)
+		return out, "", err
+
 	default:
 		return input, "", fmt.Errorf("unknown workflow node type %q", node.Type)
 	}
@@ -916,7 +927,7 @@ func loadWorkflowSecrets(app core.App, projectId string) map[string]any {
 		return secrets
 	}
 	for _, r := range records {
-		secrets[r.GetString("key")] = r.GetString("value")
+		secrets[r.GetString("key")] = DecryptWorkflowSecret(app, r.GetString("value"))
 	}
 	return secrets
 }
@@ -938,4 +949,3 @@ func lookupInput(input any, path string) any {
 	}
 	return current
 }
-

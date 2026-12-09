@@ -86,7 +86,7 @@ func TestUIExtensions_Files(t *testing.T) {
 			URL:             "/@extensions/ext1/test.txt",
 			TestAppFactory:  setupTestApp,
 			ExpectedStatus:  200, // index fallback
-			ExpectedContent: []string{`<head>`, "/shablon.iife.js"},
+			ExpectedContent: []string{`<head>`, "/@assets/index.js"},
 			ExpectedEvents:  map[string]int{"*": 0},
 		},
 		{
