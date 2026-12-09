@@ -1,0 +1,47 @@
+{
+  "$schema": "../../task/checklist.schema.json",
+  "groupId": "task-notifications-and-commit-ui",
+  "updatedAt": "2026-12-09T17:20:00Z",
+  "items": [
+    {
+      "id": "C2.1",
+      "taskId": "T2.1",
+      "step": "Buat migrasi taskNotifications dan view collection projectTaskStats",
+      "file": "migrations/1794000004_task_notifications_and_stats.go",
+      "status": "pending",
+      "verifyCommand": "go run ./base --dir /tmp/db-check migrate up"
+    },
+    {
+      "id": "C2.2",
+      "taskId": "T2.2",
+      "step": "Tambahkan hook pembuatan & pemrosesan notifikasi task di backend + email template",
+      "file": "hooks/notificationsCreate.go",
+      "status": "pending",
+      "verifyCommand": "go build ./..."
+    },
+    {
+      "id": "C2.3",
+      "taskId": "T2.3",
+      "step": "Integrasikan taskNotifications di store.js dan bell dropdown authButton.js",
+      "file": "ui/src/base/authButton.js",
+      "status": "pending",
+      "verifyCommand": "cd ui && bun run build"
+    },
+    {
+      "id": "C2.4",
+      "taskId": "T2.4",
+      "step": "Hubungkan klik commitRef ke CommitDiffModal dan statistik task di projectsList.js",
+      "file": "ui/src/tasks/taskCard.js",
+      "status": "pending",
+      "verifyCommand": "cd ui && bun run build"
+    },
+    {
+      "id": "C2.5",
+      "taskId": "T2.5",
+      "step": "Tulis dan jalankan api_taskNotifications_test.go",
+      "file": "api_taskNotifications_test.go",
+      "status": "pending",
+      "verifyCommand": "go test -run TestTaskNotifications -v ."
+    }
+  ]
+}
