@@ -1,35 +1,25 @@
-# -------------------------------------------------------------------
-# Stage 1: Build frontend (Vite)
-# -------------------------------------------------------------------
-FROM node:20-alpine AS ui-builder
-WORKDIR /app/ui
-COPY ui/package.json ./
-RUN npm install
-COPY ui/ .
-RUN npm run build
+# Stage 1: Build static Go 1.27 DoodleBook binary (embedded ui/dist + SQLite WAL)
+FROM golang:1.27-alpine AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY doodlebook.go ./
+COPY apps ./apps
+COPY hooks ./hooks
+COPY migrations ./migrations
+COPY ui/embed.go ./ui/embed.go
+COPY ui/dist ./ui/dist
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/doodlebook ./apps/server/cmd/doodlebook
 
-# -------------------------------------------------------------------
-# Stage 2: Compile Go binary (CGO_ENABLED=0, static)
-# -------------------------------------------------------------------
-FROM golang:1.27-alpine AS go-builder
+# Stage 2: Minimal non-root runtime
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata git wget && adduser -D -H -u 10001 doodlebook
 WORKDIR /app
-COPY . .
-COPY --from=ui-builder /app/ui/dist ./ui/dist
-RUN CGO_ENABLED=0 go build -o /app/doodlebook ./apps/server/cmd/doodlebook
-
-# -------------------------------------------------------------------
-# Stage 3: Runtime (alpine)
-# -------------------------------------------------------------------
-FROM alpine:3.20
-WORKDIR /app
-RUN apk --no-cache add ca-certificates
-COPY --from=go-builder /app/doodlebook /app/doodlebook
-COPY --from=ui-builder /app/ui/dist /app/ui/dist
-
-VOLUME /app/pb_data
-EXPOSE 8090 8022
-
-HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:8090/ || exit 1
-
-ENTRYPOINT ["/app/doodlebook", "serve", "--dir", "/app/pb_data", "--http", "0.0.0.0:8090", "--ssh", "0.0.0.0:8022"]
+COPY --from=builder /out/doodlebook /usr/local/bin/doodlebook
+RUN mkdir -p /pb_data && chown -R doodlebook:doodlebook /pb_data
+USER 10001:10001
+ENV DOODLEBOOK_SSH_ADDR=0.0.0.0:2222 \
+    OIDC_AUDIENCE=mw-identity
+EXPOSE 8090 2222
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD wget -qO- http://127.0.0.1:8090/healthz || exit 1
+ENTRYPOINT ["/usr/local/bin/doodlebook", "serve", "--http=0.0.0.0:8090", "--dir=/pb_data"]
